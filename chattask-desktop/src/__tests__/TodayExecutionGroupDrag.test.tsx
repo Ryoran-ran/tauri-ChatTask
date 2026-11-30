@@ -15,9 +15,9 @@ const tasks = Array.from({ length: 4 }, (_, index) => ({
 const keys = tasks.map((_, index) => `task${index}:range${index}`);
 const orderChange = vi.fn();
 
-function Harness({ finalizedAt = "" }: { finalizedAt?: string }) {
-  const [todayOrder, setTodayOrder] = useState(keys);
-  return <TodayModal workspaceMode="work" tasks={tasks} habits={[]} projects={[]} tags={[]} inboxItems={[]}
+function Harness({ finalizedAt = "", workItems = tasks, initialOrder = keys }: { finalizedAt?: string; workItems?: typeof tasks; initialOrder?: string[] }) {
+  const [todayOrder, setTodayOrder] = useState(initialOrder);
+  return <TodayModal workspaceMode="work" tasks={workItems} habits={[]} projects={[]} tags={[]} inboxItems={[]}
     todayOrder={todayOrder} onTodayOrder={(order) => { orderChange(order); setTodayOrder(order); }}
     onHabitsChange={noop} onOpenInbox={noop} onReviewInbox={noop} activity={[]} periods={[]} date={date}
     note="" finalizedAt={finalizedAt} onDate={noop} onNote={noop} onFinalize={noop} onUnfinalize={noop}
@@ -163,5 +163,57 @@ describe("今日の作業グループ編集", () => {
     fireEvent.click(screen.getByRole("button", { name: "キャンセル" }));
     expect(readExecutionGroups(date)[0].itemKeys).toEqual(keys.slice(0, 3));
     expect(orderChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("タスクごとにまとめる", () => {
+  const workItems = [
+    { ...tasks[0], title: "同じ名前", rangeIds: ["first", "second", "manual", "holding", "unset"] },
+    { ...tasks[1], title: "同じ名前", rangeIds: ["first", "second"] },
+    { ...tasks[2], title: "同じ名前", rangeIds: ["single"] },
+    { ...tasks[3], rangeIds: ["manual"] },
+  ].map(({ rangeIds, ...task }) => ({
+    ...task,
+    plannedRanges: rangeIds.map((id) => ({ id, title: id, startDate: date, endDate: date })),
+  }));
+  const manualGroup = { id: "manual", name: "手動グループ", itemKeys: ["task0:manual", "task3:manual"] };
+  const holding = "holding:2:task0:holding";
+  const unset = "unset:task0:unset";
+  const initialOrder = [
+    "task0:first", ...manualGroup.itemKeys, "task1:first", "task2:single", "task0:second", "task1:second", unset, holding,
+  ];
+  const groupButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "タスクごとにまとめる" });
+
+  it("押したときだけタスクIDごとにまとめ、既存グループと一時待ち・順番未設定を保つ", () => {
+    saveExecutionGroups(date, [manualGroup]);
+    const view = render(<Harness workItems={workItems} initialOrder={initialOrder} />);
+    expect(readExecutionGroups(date)).toEqual([manualGroup]);
+    expect(orderChange).not.toHaveBeenCalled();
+    expect(groupButton().disabled).toBe(false);
+
+    fireEvent.click(groupButton());
+    expect(readExecutionGroups(date)).toEqual([
+      manualGroup,
+      { id: expect.any(String), name: "同じ名前", itemKeys: ["task0:first", "task0:second"] },
+      { id: expect.any(String), name: "同じ名前", itemKeys: ["task1:first", "task1:second"] },
+    ]);
+    const nextOrder = [
+      "task0:first", "task0:second", ...manualGroup.itemKeys, "task1:first", "task1:second", "task2:single", unset, holding,
+    ];
+    expect(orderChange).toHaveBeenCalledExactlyOnceWith(nextOrder);
+    expect(groupButton().disabled).toBe(true);
+    view.unmount();
+    render(<Harness workItems={workItems} initialOrder={nextOrder} />);
+    expect(screen.getAllByRole("button", { name: "同じ名前を編集" })).toHaveLength(2);
+    expect(groupButton().disabled).toBe(true);
+  });
+
+  it("対象がない日と確定済みの日では無効になる", () => {
+    saveExecutionGroups(date, []);
+    const view = render(<Harness />);
+    expect(groupButton().disabled).toBe(true);
+    view.unmount();
+    render(<Harness workItems={workItems} initialOrder={initialOrder} finalizedAt={`${date}T18:00:00Z`} />);
+    expect(groupButton().disabled).toBe(true);
   });
 });

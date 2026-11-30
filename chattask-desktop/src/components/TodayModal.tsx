@@ -868,6 +868,16 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     executionUnits.push({ key: `group:${group.id}`, group, items: group.itemKeys.map((key) => executionItemMap.get(key)).filter((candidate): candidate is ExecutionItem => Boolean(candidate)) });
   });
   const groupableExecutionItems = executionUnits.flatMap((unit) => unit.items);
+  const ungroupedExecutionByTask = new Map<string, { name: string; itemKeys: string[] }>();
+  executionUnits.forEach((unit) => {
+    if (unit.group) return;
+    const [item] = unit.items;
+    const task = item.kind === "scheduled" ? item.scheduled.task : item.occurrence.task;
+    const candidate = ungroupedExecutionByTask.get(task.id) || { name: task.title, itemKeys: [] };
+    candidate.itemKeys.push(executionItemKey(item));
+    ungroupedExecutionByTask.set(task.id, candidate);
+  });
+  const taskGroupCandidates = [...ungroupedExecutionByTask.values()].filter(({ itemKeys }) => itemKeys.length >= 2);
   const todayOrderAiUnits: TodayOrderAiSnapshot["units"] = executionUnits.map(unit => ({
       id: unit.key,
       title: unit.group?.name || (unit.items[0].kind === "scheduled" ? scheduleTitle(unit.items[0].scheduled.task, unit.items[0].scheduled.range) : unit.items[0].occurrence.task.title),
@@ -897,8 +907,8 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     tasks: collectTodayOrderAiTaskContexts(todayOrderAiUnits, tasks, tags),
   };
   const saveExecutionGroups = (groups: ExecutionGroup[]) => {
-    setExecutionGroupsState({ date, groups });
     persistExecutionGroups(date, groups);
+    setExecutionGroupsState({ date, groups });
   };
   const executionQueueSignature = executionQueue.map(executionItemKey).join("|");
   useEffect(() => {
@@ -981,6 +991,16 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     if (!editingExecutionGroupId || result.queueKeys.join("|") !== queueKeys.join("|")) persistExecutionOrder(nextQueue);
     saveExecutionGroups(result.groups);
     closeExecutionGroupDialog();
+  };
+  const groupExecutionItemsByTask = () => {
+    if (finalized || !taskGroupCandidates.length) return;
+    let result = { groups: executionGroups, queueKeys: groupableExecutionItems.map(executionItemKey) };
+    for (const candidate of taskGroupCandidates) {
+      result = regroupExecutionItems(result.queueKeys, result.groups, { ...candidate, id: generateId() }) ?? result;
+    }
+    const nextQueue = result.queueKeys.map((key) => executionItemMap.get(key)).filter((item): item is ExecutionItem => Boolean(item));
+    saveExecutionGroups(result.groups);
+    persistExecutionOrder(nextQueue);
   };
   const dissolveExecutionGroup = (groupId: string) => {
     if (finalized) return;
@@ -1105,7 +1125,11 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
   const executionOrderSection = () => <section className="today-section execution-order-section">
     <div className="execution-order-heading">
       {sectionHeading("今日の対応順", executionQueue.length + executionHolding.length)}
-      <div><small>グループとグループ内の作業をドラッグして並べ替えできます</small><button type="button" disabled={finalized || groupableExecutionItems.length < 2} onClick={openExecutionGroupDialog}>＋ 作業グループを作成</button></div>
+      <div>
+        <small>グループとグループ内の作業をドラッグして並べ替えできます</small>
+        <button type="button" title="同じタスクの未グループの作業が2件以上ある場合にまとめます" disabled={finalized || !taskGroupCandidates.length} onClick={groupExecutionItemsByTask}>タスクごとにまとめる</button>
+        <button type="button" disabled={finalized || groupableExecutionItems.length < 2} onClick={openExecutionGroupDialog}>＋ 作業グループを作成</button>
+      </div>
     </div>
     {executionUnits.length || executionHolding.length ? <div className="execution-priority-groups">
       {currentExecutionUnits.length > 0 && <section className="execution-focus-group">
