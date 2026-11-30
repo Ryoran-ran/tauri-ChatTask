@@ -3938,7 +3938,7 @@ body:has(> .work-context-layer) > .work-schedule-transfer {
 .today-mode-switch button { min-width: 64px; border-color: transparent; }
 .execution-order-section { grid-column: 1 / -1; display: block; border-color: #bfdbfe; background: #f8fbff; }
 .execution-order-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem; margin-bottom: .55rem; }
-.execution-order-heading > div:last-child { display: inline-flex; min-width: 0; align-items: center; justify-content: flex-end; gap: .55rem; }
+.execution-order-heading > div:last-child { display: inline-flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .55rem; }
 .execution-order-heading > div:last-child small { min-width: 0; color: #64748b; font-size: .62rem; white-space: nowrap; }
 .execution-order-heading > div:last-child button { width: auto; min-width: max-content; min-height: 30px; flex: 0 0 auto; border: 1px solid #93c5fd; border-radius: 7px; padding: .3rem .65rem; background: #eff6ff; color: #1d4ed8; font-size: .62rem; font-weight: 750; line-height: 1.35; white-space: nowrap; word-break: keep-all; }
 .execution-order-heading > div:last-child button:hover:not(:disabled) { border-color: #60a5fa; background: #dbeafe; }
