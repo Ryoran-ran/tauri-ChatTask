@@ -445,8 +445,26 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     if (recurrenceDetailTarget && !finalized) updateOccurrenceMemo(recurrenceDetailTarget.task, recurrenceDetailTarget.occurrenceDate, recurrenceMemoDraft);
     setRecurrenceDetailTarget(null);
   };
+  const restoreOccurrenceDate = ({ task, occurrenceDate }: Occurrence, memoOverride?: string) => {
+    const latestTask = tasks.find((item) => item.id === task.id);
+    if (finalized || latestTask?.status !== "recurring") return false;
+    const existing = latestTask.recurrenceRecords.find((item) => item.date === occurrenceDate);
+    if (existing?.status !== "moved" || !existing.movedTo || existing.movedTo === occurrenceDate) return false;
+
+    const records = latestTask.recurrenceRecords.filter((item) => item.date !== occurrenceDate);
+    const memo = memoOverride ?? existing.memo;
+    if (memo !== undefined) records.push({ date: occurrenceDate, status: "pending", memo, timestamp: new Date().toISOString() });
+    onUpdateTask(task.id, { recurrenceRecords: records }, `定期タスクを${existing.movedTo}から元の日付（${occurrenceDate}）へ戻しました。`);
+    setMoveTarget(null);
+    setRecurrenceDetailTarget(null);
+    return true;
+  };
   const changeOccurrenceDate = (task: Task, occurrenceDate: string, nextDate: string) => {
     if (finalized || !nextDate) return;
+    if (nextDate === occurrenceDate) {
+      restoreOccurrenceDate({ task, occurrenceDate }, recurrenceMemoDraft);
+      return;
+    }
     const existing = task.recurrenceRecords.find((item) => item.date === occurrenceDate);
     const currentDisplayDate = existing?.status === "moved" && existing.movedTo ? existing.movedTo : occurrenceDate;
     if (nextDate === currentDisplayDate) return;
@@ -455,19 +473,23 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     const record: RecurrenceRecord = {
       ...existing,
       date: occurrenceDate,
-      status: nextDate === occurrenceDate ? "pending" : "moved",
+      status: "moved",
       actualDate: existing?.actualDate || date,
-      movedTo: nextDate === occurrenceDate ? undefined : nextDate,
-      memo: existing?.memo ?? task.recurrenceMemoTemplate,
+      movedTo: nextDate,
+      memo: recurrenceMemoDraft,
       timestamp: new Date().toISOString(),
     };
     onUpdateTask(task.id, {
       recurrenceRecords: [...task.recurrenceRecords.filter((item) => item.date !== occurrenceDate), record],
     }, `定期タスクの日付を${currentDisplayDate}から${nextDate}へ変更しました。`);
   };
+  const moveTargetIsMoved = moveTarget && tasks.find((task) => task.id === moveTarget.task.id)?.recurrenceRecords.some(
+    (record) => record.date === moveTarget.occurrenceDate && record.status === "moved" && record.movedTo && record.movedTo !== record.date,
+  );
   const submitMove = () => {
-    if (finalized) return;
-    if (!moveTarget || !moveDate || moveDate === moveTarget.occurrenceDate) return alert("元の予定日とは異なる日付を指定してください。");
+    if (finalized || !moveTarget) return;
+    if (moveDate === moveTarget.occurrenceDate && restoreOccurrenceDate(moveTarget)) return;
+    if (!moveDate || moveDate === moveTarget.occurrenceDate) return alert("元の予定日とは異なる日付を指定してください。");
     const existing = moveTarget.task.recurrenceRecords.find((item) => item.date === moveTarget.occurrenceDate);
     const record: RecurrenceRecord = { date: moveTarget.occurrenceDate, status: "moved", movedTo: moveDate, moveReason: moveReason.trim(), memo: existing?.memo ?? moveTarget.task.recurrenceMemoTemplate, timestamp: new Date().toISOString() };
     onUpdateTask(moveTarget.task.id, { recurrenceRecords: [...moveTarget.task.recurrenceRecords.filter((item) => item.date !== moveTarget.occurrenceDate), record] }, `定期タスクを${moveDate}へ移動しました。`); setMoveTarget(null);
@@ -1225,6 +1247,7 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
     return <div className="recurrence-detail-backdrop" onPointerDown={closeRecurrenceDetail}><article className="recurrence-detail-dialog" role="dialog" aria-modal="true" aria-label="定期タスクの詳細" onPointerDown={(event) => event.stopPropagation()}>
       <header><div><small>定期タスクの詳細</small><strong>{task.title}</strong><span>{recurrenceLabel(task)}</span></div><button type="button" aria-label="閉じる" onClick={closeRecurrenceDetail}>×</button></header>
       <label className="recurrence-detail-date">対象日<WorkDatePicker ariaLabel="定期タスクの対象日" value={displayDate} disabled={finalized || final} onChange={(date) => changeOccurrenceDate(task, occurrenceDate, date)} allowClear={false} /></label>
+      {!finalized && displayDate !== occurrenceDate && <div><button type="button" className="today-card-move" onClick={() => restoreOccurrenceDate({ task, occurrenceDate }, recurrenceMemoDraft)}>元の日付へ戻す（{occurrenceDate}）</button></div>}
       {actualInput(task)}
       {record?.moveReason && <p>移動理由: {record.moveReason}</p>}
       <label className="recurrence-memo">この日の対応メモ<textarea rows={4} value={recurrenceMemoDraft} readOnly={finalized} onChange={(event) => setRecurrenceMemoDraft(event.target.value)} onBlur={() => !finalized && updateOccurrenceMemo(task, occurrenceDate, recurrenceMemoDraft)} placeholder="この回に対応する内容" /></label>
@@ -1357,7 +1380,18 @@ export function TodayModal({ workspaceMode, tasks, habits, projects, tags, inbox
       </div>
       <div className="advance-schedule-actions"><span>前倒し先：<strong>{advanceDate || "未指定"}</strong></span><button type="button" className="advance-action-cancel" onClick={() => setAdvanceDialogOpen(false)}>キャンセル</button><button type="button" className="primary advance-action-submit" disabled={!advanceTargetKey || !advanceDate} onClick={advanceSchedule}><span aria-hidden="true">←</span>前倒しを実行</button></div>
     </section></div>}
-    {!finalized && moveTarget && <div className="move-dialog-backdrop" onPointerDown={() => setMoveTarget(null)}><section className="move-panel" role="dialog" aria-modal="true" aria-label="定期タスクを別日に移動" onPointerDown={(event) => event.stopPropagation()}><h3>「{moveTarget.task.title}」の{moveTarget.occurrenceDate}分を別日に対応</h3><label>対応日<WorkDatePicker ariaLabel="定期タスクの移動先" value={moveDate} onChange={setMoveDate} allowClear={false} /></label><label>移動理由<textarea value={moveReason} onChange={(event) => setMoveReason(event.target.value)} placeholder="移動理由（任意）" /></label><div><button onClick={() => setMoveTarget(null)}>キャンセル</button><button className="primary" onClick={submitMove}>この日に移動</button></div></section></div>}
+    {!finalized && moveTarget && <div className="move-dialog-backdrop" onPointerDown={() => setMoveTarget(null)}>
+      <section className="move-panel" role="dialog" aria-modal="true" aria-label="定期タスクを別日に移動" onPointerDown={(event) => event.stopPropagation()}>
+        <h3>「{moveTarget.task.title}」の{moveTarget.occurrenceDate}分を別日に対応</h3>
+        <label>対応日<WorkDatePicker ariaLabel="定期タスクの移動先" value={moveDate} onChange={setMoveDate} allowClear={false} /></label>
+        <label>移動理由<textarea value={moveReason} onChange={(event) => setMoveReason(event.target.value)} placeholder="移動理由（任意）" /></label>
+        <div>
+          {moveTargetIsMoved && <button type="button" onClick={() => restoreOccurrenceDate(moveTarget)}>元の日付へ戻す（{moveTarget.occurrenceDate}）</button>}
+          <button type="button" onClick={() => setMoveTarget(null)}>キャンセル</button>
+          <button type="button" className="primary" onClick={submitMove}>この日に移動</button>
+        </div>
+      </section>
+    </div>}
     {recurrenceDetailTarget && recurrenceDetail(recurrenceDetailTarget)}
     {carryHistoryTarget && <div className="today-entry-dialog-backdrop" onPointerDown={() => setCarryHistoryTarget(null)}><section className="today-entry-dialog carry-history-dialog" role="dialog" aria-modal="true" aria-label="持ち越し履歴の詳細" onPointerDown={(event) => event.stopPropagation()}><header><div><small>{date} の持ち越し履歴</small><strong>{scheduleTitle(carryHistoryTarget.task, carryHistoryTarget.range)}</strong>{scheduleTitle(carryHistoryTarget.task, carryHistoryTarget.range) !== carryHistoryTarget.task.title.trim() && <span>関連Task：{carryHistoryTarget.task.title}</span>}<span>{carryDestination}へ持ち越し済み</span></div><button type="button" onClick={() => setCarryHistoryTarget(null)} aria-label="閉じる">×</button></header><div className={`carry-work-summary ${carryHistoryTarget.range.carriedOverWork?.[date] ?? (itemActualHours(carryHistoryTarget) > 0) ? "worked" : "not-worked"}`}><strong>{carryHistoryTarget.range.carriedOverWork?.[date] ?? (itemActualHours(carryHistoryTarget) > 0) ? "作業あり" : "作業なし"}</strong><span>当日の実績 {formatHours(itemActualHours(carryHistoryTarget))}h</span></div>{carryHistoryTarget.task.dailyPlans[carryHistoryTarget.planKey] && <div className="carry-history-plan"><small>この日にすること</small><p>{carryHistoryTarget.task.dailyPlans[carryHistoryTarget.planKey]}</p></div>}{!finalized && <button type="button" className="today-entry-cancel-completion" onClick={cancelCarryForward}>持ち越しを取り消す</button>}<footer><span>{finalized ? "確定済みのため変更できません" : "元の日の記録は編集せずに保持されています"}</span><button type="button" className="primary" onClick={() => setCarryHistoryTarget(null)}>閉じる</button></footer></section></div>}
     {entryTarget && <div className="today-entry-dialog-backdrop" onPointerDown={() => setEntryTarget(null)}><section className="today-entry-dialog" role="dialog" aria-modal="true" aria-label="この日の対応を記録" onPointerDown={(event) => event.stopPropagation()}><header><div><small>{date} の対応内容</small><strong>{scheduleTitle(entryTarget.task, entryTarget.range)}</strong>{scheduleTitle(entryTarget.task, entryTarget.range) !== entryTarget.task.title.trim() && <span>関連Task：{entryTarget.task.title}</span>}</div><button type="button" onClick={() => setEntryTarget(null)} aria-label="閉じる">×</button></header>{actualInput(entryTarget.task, entryTarget)}<label className="today-entry-plan-label">この日にすること<textarea value={entryTarget.task.dailyPlans[entryTarget.planKey] || ""} readOnly={finalized} autoFocus={!finalized} onChange={(event) => updateEntryPlan(event.target.value)} placeholder="対応内容・確認事項・申し送りなどを記録" /></label>{!isTerminalStatus(entryTarget.task.status) && <button type="button" data-usage-id="today.complete_work" className={`today-entry-achievement ${entryTarget.task.dailyPlanCompleted[entryTarget.planKey] ? "is-achieved" : ""}`} aria-pressed={Boolean(entryTarget.task.dailyPlanCompleted[entryTarget.planKey])} disabled={finalized} onClick={toggleEntryAchievement}>{entryTarget.task.dailyPlanCompleted[entryTarget.planKey] ? "✓ 達成済み（押すと解除）" : "達成にする"}</button>}{!finalized && entryTarget.completionEvent && (completionCancelConfirmId === entryTarget.completionEvent.id ? <div className="today-entry-completion-cancel"><span>この日の完了を取り消しますか？</span><div><button type="button" onClick={() => setCompletionCancelConfirmId("")}>やめる</button><button type="button" className="danger" onClick={() => { onCancelCompletion(entryTarget.task.id, entryTarget.completionEvent!.id); setCompletionCancelConfirmId(""); setEntryTarget(null); }}>取り消しを実行</button></div></div> : <button type="button" className="today-entry-cancel-completion" onClick={() => setCompletionCancelConfirmId(entryTarget.completionEvent!.id)}>完了を取り消す</button>)}<footer><span>{finalized ? "確定済みのため閲覧のみです" : "入力内容は自動保存されます"}</span><button type="button" className="primary" onClick={() => setEntryTarget(null)}>閉じる</button></footer></section></div>}
