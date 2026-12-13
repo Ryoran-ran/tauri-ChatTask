@@ -6,6 +6,7 @@ import { canUndoReviewStatus, reviewEntryItemIds, reviewEntryItemTitles, reviewI
 import { generateId } from "../utils";
 import { AttachmentCards } from "./AttachmentCards";
 import { Modal } from "./Modal";
+import { ReviewItemCopyActions, useReviewCopy } from "./TaskReviewChecklist";
 import { TimelineItemPicker } from "./TimelineItemPicker";
 import { ReviewTimelinePendingAttachments, type PendingAttachmentFailures } from "./reviewTimelinePendingAttachments";
 import "./ReviewTimeline.css";
@@ -65,6 +66,7 @@ export function ReviewTimeline({ taskId, items, entries, attachments, protectedA
   const [editingText, setEditingText] = useState("");
   const [deletingId, setDeletingId] = useState("");
   const [previewItemId, setPreviewItemId] = useState("");
+  const copyActions = useReviewCopy();
   const [ignoreDraft, setIgnoreDraft] = useState<{ itemId: string; category: ReviewIgnoredReasonCategory | ""; note: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -335,7 +337,17 @@ export function ReviewTimeline({ taskId, items, entries, attachments, protectedA
       <footer><button type="button" className="verification-composer-cancel" disabled={attachmentBusy} onClick={cancelComposer}>キャンセル</button><button type="button" className="primary" disabled={attachmentBusy || (!draftText.trim() && !pendingAttachments.length)} onClick={addEntry}>記録を追加</button></footer>
       {composerDragging && <div className="verification-timeline-drop">ここにファイルをドロップ</div>}
     </div>}
-    {previewItem && <Modal title="コードレビュー指摘" wide onClose={() => setPreviewItemId("")}><div className="review-timeline-preview"><strong>{previewItem.title}</strong><p>{[previewItem.repositoryName, previewItem.file || previewItem.location].filter(Boolean).join("・")}</p><p>{previewItem.details}</p><footer><button type="button" onClick={() => { onFilter(previewItem.id); setPreviewItemId(""); }}>この指摘の記録を表示</button><button type="button" className="primary" onClick={() => setPreviewItemId("")}>閉じる</button></footer></div></Modal>}
+    {previewItem && <Modal title="コードレビュー指摘" wide onClose={() => setPreviewItemId("")}>
+      <div className="review-timeline-preview code-review-checklist-view">
+        <strong>{previewItem.title}</strong>
+        <p>{[previewItem.repositoryName, previewItem.file || previewItem.location].filter(Boolean).join("・")}</p>
+        <p>{previewItem.details}</p>
+        <div className="review-checklist-item-actions">
+          <ReviewItemCopyActions item={previewItem} {...copyActions} />
+        </div>
+        <footer><button type="button" onClick={() => { onFilter(previewItem.id); setPreviewItemId(""); }}>この指摘の記録を表示</button><button type="button" className="primary" onClick={() => setPreviewItemId("")}>閉じる</button></footer>
+      </div>
+    </Modal>}
     {ignoreDraft && <Modal title="「対応しない」の理由" onClose={() => setIgnoreDraft(null)}><div className="review-ignore-dialog"><p>次回以降のレビューで、この判断と変更内容を照合します。近い理由を1つ選んでください。</p><div className="review-ignore-options">{reviewIgnoredReasonOptions.map(([value, label]) => <button type="button" className={ignoreDraft.category === value ? "selected" : ""} aria-pressed={ignoreDraft.category === value} onClick={() => setIgnoreDraft({ ...ignoreDraft, category: value })} key={value}>{label}</button>)}</div><label><span>補足 {ignoreDraft.category === "other" ? <b>必須</b> : <small>任意</small>}</span><textarea rows={4} value={ignoreDraft.note} onChange={(event) => setIgnoreDraft({ ...ignoreDraft, note: event.target.value })} placeholder={ignoreDraft.category === "separate-task" ? "例：タスク名や対応予定を入力" : "必要な場合だけ、判断の前提や条件を入力"} /></label></div><div className="modal-actions"><button type="button" onClick={() => setIgnoreDraft(null)}>キャンセル</button><button type="button" className="primary" disabled={!ignoreDraft.category || (ignoreDraft.category === "other" && !ignoreDraft.note.trim())} onClick={saveIgnoreDecision}>対応しないにする</button></div></Modal>}
   </section>;
 }

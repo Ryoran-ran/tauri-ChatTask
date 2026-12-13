@@ -100,16 +100,73 @@ const detailParts = (item: TaskChecklistItem) => {
   return { reason, suggestion, other: !reason && !suggestion ? item.details.trim() : "" };
 };
 
+export function useReviewCopy() {
+  const [copiedAction, setCopiedAction] = useState("");
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
+
+  const copyItemText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAction(key);
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopiedAction(""), 1800);
+    } catch {
+      setCopiedAction(`${key}:error`);
+    }
+  };
+
+  return { copiedAction, copyItemText };
+}
+
+const aiQuestionText = (item: TaskChecklistItem) => {
+  const { reason, suggestion, other } = detailParts(item);
+  return [
+    "次のコードレビュー指摘について、適切な修正方法を検討してください。",
+    "",
+    item.repositoryName && `リポジトリ: ${item.repositoryName}`,
+    displayFile(item) && `ファイル: ${displayFile(item)}`,
+    displayLine(item) && `行: ${displayLine(item)}`,
+    displayFunctionName(item) && `関数・メソッド: ${displayFunctionName(item)}`,
+    `チェック項目: ${displayTitle(item)}`,
+    reason && `指摘理由: ${reason}`,
+    suggestion && `修正案: ${suggestion}`,
+    other,
+  ].filter((line) => line !== "").join("\n");
+};
+const commitCommand = (message: string) => `git commit -m '${message.replace(/'/g, `'"'"'`)}'`;
+
+export function ReviewItemCopyActions({ item, copiedAction, copyItemText }: { item: TaskChecklistItem } & ReturnType<typeof useReviewCopy>) {
+  const file = displayFile(item);
+  const commitMessage = item.suggestedCommitMessage?.trim();
+  const copyLabel = (key: string, label: string) => {
+    if (copiedAction === key) return "コピー済み";
+    if (copiedAction === `${key}:error`) return "コピー失敗";
+    return label;
+  };
+  const fileKey = `${item.id}:file`;
+  const aiKey = `${item.id}:ai`;
+  const commitKey = `${item.id}:commit-command`;
+
+  return <>
+    {file && <button type="button" onClick={() => void copyItemText(fileKey, file)}>{copyLabel(fileKey, "ファイルをコピー")}</button>}
+    <button type="button" className="ai-copy" onClick={() => void copyItemText(aiKey, aiQuestionText(item))}>{copyLabel(aiKey, "AI質問用にコピー")}</button>
+    {commitMessage && <button type="button" className="commit-copy" title={commitMessage} onClick={() => void copyItemText(commitKey, commitCommand(commitMessage))}>{copyLabel(commitKey, "コミットコマンドをコピー")}</button>}
+  </>;
+}
+
 export function TaskReviewChecklist({ taskId = "default", items, runs = [], repositories: configuredRepositories = [], selectedRepositoryId = "", onSelectRepository, onChange, onChangeReviewData, onOpenTimeline, timelineCounts = {}, allowImport = true, section = "all" }: { taskId?: string; items: TaskChecklistItem[]; runs?: TaskCodeReviewRun[]; repositories?: GithubRepository[]; selectedRepositoryId?: string; onSelectRepository?: (repositoryId: string) => void; onChange: (items: TaskChecklistItem[], historyText?: string) => void; onChangeReviewData?: (items: TaskChecklistItem[], runs: TaskCodeReviewRun[], historyText?: string) => void; onOpenTimeline?: (itemId: string) => void; timelineCounts?: Record<string, number>; allowImport?: boolean; section?: "all" | "active" | "closed" | "history" }) {
   const [importOpen, setImportOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
   const [source, setSource] = useState("");
   const [message, setMessage] = useState("");
-  const [copiedAction, setCopiedAction] = useState("");
+  const { copiedAction, copyItemText } = useReviewCopy();
   const [editingRunRepositoryId, setEditingRunRepositoryId] = useState("");
   const [deletingRunId, setDeletingRunId] = useState("");
   const [ignoreDraft, setIgnoreDraft] = useState<IgnoreDraft | null>(null);
-  const copiedTimer = useRef<number | null>(null);
   const sortStorageKey = `chatTaskCodeReviewSortRules:${taskId}`;
   const [sortRules, setSortRules] = useState<ReviewSortRule[]>(() => {
     try {
@@ -129,10 +186,6 @@ export function TaskReviewChecklist({ taskId = "default", items, runs = [], repo
   const inProgress = activeItems.filter((item) => itemStatus(item) === "in-progress").length;
   const pending = activeItems.length - inProgress;
   const repositoryActiveCount = (repositoryId: string) => items.filter((item) => (item.repositoryId || "unassigned") === repositoryId && !["completed", "ignored"].includes(itemStatus(item))).length;
-
-  useEffect(() => () => {
-    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-  }, []);
 
   useEffect(() => {
     localStorage.setItem(sortStorageKey, JSON.stringify(sortRules));
@@ -162,33 +215,6 @@ export function TaskReviewChecklist({ taskId = "default", items, runs = [], repo
     [next[index], next[target]] = [next[target], next[index]];
     setSortRules(next);
   };
-
-  const copyItemText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedAction(key);
-      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-      copiedTimer.current = window.setTimeout(() => setCopiedAction(""), 1800);
-    } catch {
-      setCopiedAction(`${key}:error`);
-    }
-  };
-
-  const aiQuestionText = (item: TaskChecklistItem) => [
-    "次のコードレビュー指摘について、適切な修正方法を検討してください。",
-    "",
-    item.repositoryName && `リポジトリ: ${item.repositoryName}`,
-    displayFile(item) && `ファイル: ${displayFile(item)}`,
-    displayLine(item) && `行: ${displayLine(item)}`,
-    displayFunctionName(item) && `関数・メソッド: ${displayFunctionName(item)}`,
-    `チェック項目: ${displayTitle(item)}`,
-    detailParts(item).reason && `指摘理由: ${detailParts(item).reason}`,
-    detailParts(item).suggestion && `修正案: ${detailParts(item).suggestion}`,
-    detailParts(item).other,
-  ].filter((line) => line !== "").join("\n");
-
-  const suggestedCommitMessageForItem = (item: TaskChecklistItem) => item.suggestedCommitMessage?.trim() || "";
-  const commitCommand = (message: string) => `git commit -m '${message.replace(/'/g, `'"'"'`)}'`;
 
   const importItems = () => {
     const parsed = parseReviewChecklist(source);
@@ -303,12 +329,15 @@ export function TaskReviewChecklist({ taskId = "default", items, runs = [], repo
   };
 
   const renderItem = (item: TaskChecklistItem) => {
-    const suggestedCommitMessage = suggestedCommitMessageForItem(item);
     return <article className={itemStatus(item)} key={item.id}>
     <div className="review-checklist-item-main"><span>{displayLocation(item) && <code>{displayLocation(item)}</code>}<strong>{displayTitle(item)}</strong><small>{item.repositoryName && <em className="review-repository-badge">{item.repositoryName}</em>}<em>{item.category}</em>{item.severity && <em className={`severity-${item.severity}`}>重要度 {severityLabel[item.severity]}</em>}{(item.reviewOccurrenceCount || item.reviewRunIds?.length || 1) > 1 && <em className="review-repeat-badge">再指摘 {(item.reviewOccurrenceCount || item.reviewRunIds?.length || 1) - 1}回</em>}</small></span></div>
     <select className={`review-checklist-status status-${itemStatus(item)}`} aria-label={`${displayTitle(item)}の対応状態`} value={itemStatus(item)} onChange={(event) => changeItemStatus(item, event.target.value as NonNullable<TaskChecklistItem["reviewStatus"]>)}><option value="pending">未対応</option><option value="in-progress">対応中</option><option value="completed">対応済み</option><option value="ignored">対応しない</option></select>
     <button type="button" className="danger-text" aria-label={`${item.title}を削除`} onClick={() => onChange(items.filter((current) => current.id !== item.id))}>×</button>
-    <div className="review-checklist-item-actions">{displayFile(item) && <button type="button" onClick={() => void copyItemText(`${item.id}:file`, displayFile(item))}>{copiedAction === `${item.id}:file` ? "コピー済み" : copiedAction === `${item.id}:file:error` ? "コピー失敗" : "ファイルをコピー"}</button>}<button type="button" className="ai-copy" onClick={() => void copyItemText(`${item.id}:ai`, aiQuestionText(item))}>{copiedAction === `${item.id}:ai` ? "コピー済み" : copiedAction === `${item.id}:ai:error` ? "コピー失敗" : "AI質問用にコピー"}</button>{suggestedCommitMessage && <button type="button" className="commit-copy" title={suggestedCommitMessage} onClick={() => void copyItemText(`${item.id}:commit-command`, commitCommand(suggestedCommitMessage))}>{copiedAction === `${item.id}:commit-command` ? "コピー済み" : copiedAction === `${item.id}:commit-command:error` ? "コピー失敗" : "コミットコマンドをコピー"}</button>}{onOpenTimeline && <button type="button" className="verification-timeline-open" onClick={() => onOpenTimeline(item.id)}>タイムライン{Boolean(timelineCounts[item.id]) && <small>{timelineCounts[item.id]}</small>}</button>}{itemStatus(item) === "ignored" && <button type="button" className="ignore-reason-edit" onClick={() => openIgnoreDialog(item)}>理由を編集</button>}</div>
+    <div className="review-checklist-item-actions">
+      <ReviewItemCopyActions item={item} copiedAction={copiedAction} copyItemText={copyItemText} />
+      {onOpenTimeline && <button type="button" className="verification-timeline-open" onClick={() => onOpenTimeline(item.id)}>タイムライン{Boolean(timelineCounts[item.id]) && <small>{timelineCounts[item.id]}</small>}</button>}
+      {itemStatus(item) === "ignored" && <button type="button" className="ignore-reason-edit" onClick={() => openIgnoreDialog(item)}>理由を編集</button>}
+    </div>
     {(item.details || item.reason || item.suggestion || item.ignoredReasonCategory) && <details><summary>指摘理由・修正案</summary><div className="review-checklist-details">{item.ignoredReasonCategory && <section className="ignored-decision"><strong>対応しない判断</strong><p><b>{reviewIgnoredReasonLabels[item.ignoredReasonCategory]}</b>{item.ignoredReasonNote && <span>{item.ignoredReasonNote}</span>}</p></section>}{detailParts(item).reason && <section className="reason"><strong>指摘理由</strong><p>{detailParts(item).reason}</p></section>}{detailParts(item).suggestion && <section className="suggestion"><strong>修正案</strong><p>{detailParts(item).suggestion}</p></section>}{detailParts(item).other && <section><strong>詳細</strong><p>{detailParts(item).other}</p></section>}</div></details>}
   </article>;
   };
