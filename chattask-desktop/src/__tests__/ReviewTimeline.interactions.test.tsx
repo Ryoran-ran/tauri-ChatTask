@@ -29,11 +29,11 @@ let uploaded = 0;
 const changed = vi.fn();
 const cleanupError = vi.fn();
 
-function Harness({ taskId = "task-1", initialEntries = [], protectedIds = [] }: {
-  taskId?: string; initialEntries?: TaskCodeReviewTimelineEntry[]; protectedIds?: string[];
+function Harness({ taskId = "task-1", initialEntries = [], initialItems = items, protectedIds = [] }: {
+  taskId?: string; initialEntries?: TaskCodeReviewTimelineEntry[]; initialItems?: TaskChecklistItem[]; protectedIds?: string[];
 }) {
   const [entries, setEntries] = useState(initialEntries);
-  const [currentItems, setCurrentItems] = useState(items);
+  const [currentItems, setCurrentItems] = useState(initialItems);
   const [filterItemId, setFilterItemId] = useState("");
   const [attachments, setAttachments] = useState([...stored.values()]);
   const [notice, setNotice] = useState("");
@@ -82,6 +82,34 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("コードレビュータイムラインの操作", () => {
+  it("指摘のプレビューからコミットコマンド、ファイル、AI質問をコピーできる", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(<Harness initialItems={[
+      { ...items[0], file: "src/settings.ts", reason: "初期値が反映されない", suggestedCommitMessage: "fix: show user's settings" },
+      items[1],
+    ]} initialEntries={[
+      entry("first"), entry("second", { itemId: "finding-2", itemTitle: "次の指摘" }),
+    ]} />);
+    fireEvent.click(screen.getByRole("button", { name: "最初の指摘" }));
+    const preview = within(screen.getByRole("dialog"));
+    fireEvent.click(preview.getByRole("button", { name: "コミットコマンドをコピー" }));
+    expect(writeText).toHaveBeenLastCalledWith(`git commit -m 'fix: show user'"'"'s settings'`);
+    await waitFor(() => expect(preview.getByRole("button", { name: "コピー済み" })).toBeTruthy());
+    await act(async () => { fireEvent.click(preview.getByRole("button", { name: "ファイルをコピー" })); });
+    expect(writeText).toHaveBeenLastCalledWith("src/settings.ts");
+    await act(async () => { fireEvent.click(preview.getByRole("button", { name: "AI質問用にコピー" })); });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("指摘理由: 初期値が反映されない"));
+
+    fireEvent.click(preview.getByRole("button", { name: "閉じる" }));
+    fireEvent.click(screen.getByRole("button", { name: "次の指摘" }));
+    const secondPreview = within(screen.getByRole("dialog"));
+    expect(secondPreview.queryByRole("button", { name: "コミットコマンドをコピー" })).toBeNull();
+    expect(secondPreview.queryByRole("button", { name: "ファイルをコピー" })).toBeNull();
+    expect(secondPreview.getByRole("button", { name: "AI質問用にコピー" })).toBeTruthy();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it("指摘別の画面から状態を変え、履歴から元に戻せる", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "二件目に絞る" }));

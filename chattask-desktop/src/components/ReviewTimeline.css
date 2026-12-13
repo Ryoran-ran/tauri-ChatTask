@@ -16,6 +16,7 @@
 .review-timeline-preview > strong { font-size: 1.1rem; }
 .review-timeline-preview > p { margin: 0; white-space: pre-wrap; }
 .review-timeline-preview > p:nth-of-type(1) { color: #64748b; font-size: .85rem; }
+.review-timeline-preview.code-review-checklist-view .review-checklist-item-actions { margin: 0; flex-wrap: wrap; }
 .review-timeline-preview > footer { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
 .code-review-window { position: relative; }
 .review-timeline-cleanup-alert {
